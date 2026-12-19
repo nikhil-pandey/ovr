@@ -379,8 +379,10 @@ jobs:
   repository's IDs, so that an account or repository created later under a released name is refused.
 - **Tokens.** On every connection, the host asks the runner for a fresh OIDC token whose audience is
   `ovr:<initiator fingerprint>`, and sends it in a `FEDERATED` frame in place of the `BANNER`. The initiator checks
-  the RS256 signature against GitHub's published keys (fetched when a token names one it has not seen, at most once
-  a minute), then the issuer, audience, expiry, and rules. Tokens for any other audience are refused, so a token
+  the RS256 signature against GitHub's published keys, then the issuer, audience, expiry, and rules. It fetches the
+  keys again when a token names an unknown key or the last successful fetch was at least an hour ago. It attempts
+  at most one fetch per minute and refuses the token if it cannot refresh the keys.
+  Tokens for any other audience are refused, so a token
   that unlocks anything else is never accepted, and one issued for this initiator is useless elsewhere. Nothing is
   stored on either side: no pairing record, and on the host no identity, which lives in memory for the process.
 - **The fingerprint pins the initiator.** `github:FP` gives the host the initiator's fingerprint, which it checks

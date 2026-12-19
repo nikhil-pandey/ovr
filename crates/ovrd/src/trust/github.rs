@@ -15,8 +15,9 @@ const JWKS: &str = "https://token.actions.githubusercontent.com/.well-known/jwks
 const REQUEST_URL: &str = "ACTIONS_ID_TOKEN_REQUEST_URL";
 const REQUEST_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
 
-/// Keys are fetched again for an unknown key ID, but no more often than this.
+/// Minimum interval between fetch attempts, even when GitHub is unreachable.
 const REFRESH: Duration = Duration::from_mins(1);
+const MAX_AGE: Duration = Duration::from_hours(1);
 
 /// Trusts every repository of `owner`, or only `owner/repo`. Names are matched without regard to case, as GitHub
 /// does; the IDs are recorded from the first token that matches, so that an account or repository created later
@@ -183,7 +184,7 @@ impl Claims {
     }
 }
 
-/// Checks tokens against GitHub's signing keys, fetched when a token names one not seen yet.
+/// Checks tokens against GitHub's signing keys, refreshing stale or missing keys on demand.
 #[derive(Default)]
 pub struct Verifier {
     keys: Mutex<Keys>,
@@ -192,11 +193,15 @@ pub struct Verifier {
 #[derive(Default)]
 struct Keys {
     jwks: jwt::Jwks,
+    attempted: Option<Instant>,
     fetched: Option<Instant>,
 }
 
 impl Keys {
     fn get(&self, kid: Option<&str>) -> Option<&jwt::Jwk> {
+        if self.fetched?.elapsed() >= MAX_AGE {
+            return None;
+        }
         self.jwks.keys.iter().find(|key| key.kid.as_deref() == kid)
     }
 }
@@ -212,21 +217,22 @@ impl Verifier {
         let unverified = jwt::decode(token)?;
         let kid = unverified.header.kid.as_deref();
         {
-            // Not held across the fetch, so that tokens with known keys never wait for GitHub.
+            // Release the lock before fetching so tokens with fresh, known keys never wait for GitHub.
             let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(key) = keys.get(kid) {
                 return unverified.verify(key, ISSUER, audience, super::now());
             }
-            if keys.fetched.is_some_and(|at| at.elapsed() < REFRESH) {
+            if keys.attempted.is_some_and(|at| at.elapsed() < REFRESH) {
                 return Err(UNKNOWN.to_owned());
             }
-            keys.fetched = Some(Instant::now());
+            keys.attempted = Some(Instant::now());
         }
         let body = http_get(JWKS.to_owned(), None).await?;
         let jwks: jwt::Jwks = serde_json::from_slice(&body)
             .map_err(|err| format!("GitHub's signing keys are malformed: {err}"))?;
         let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
         keys.jwks = jwks;
+        keys.fetched = Some(Instant::now());
         let key = keys.get(kid).ok_or(UNKNOWN)?;
         unverified.verify(key, ISSUER, audience, super::now())
     }
