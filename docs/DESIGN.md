@@ -604,7 +604,8 @@ creates that is not tracked stays, exactly as it would locally.
   `CONSUMED`, `EXIT`, `ATTACH`, `ATTACHED`, `KILL`, `RUNS`, `RUN_LIST`, `CLEAN`, `CLEANED`, `GET`, `HAVE`, `ENTRY`,
   `NOTE`, `DONE`, and `BANNER`/`ACCEPT`/`PAIR` on connection setup) are small JSON.
   Data frames (`PACK`, `OUT`, `ERR`, `IN`, `DATA`) carry raw bytes, up to 64 KiB each, and are what the stream is
-  made of.
+  made of. A stream can end cleanly only at a frame boundary. EOF anywhere inside a frame, including immediately
+  after its length field, is an error.
 - One connection to a host carries many runs as independent [yamux](https://github.com/libp2p/rust-yamux) streams
   with per-stream flow control, so a slow terminal on one run never stalls another. On a dial-in connection the
   host opens the first stream for heartbeats, before any run.
