@@ -408,11 +408,12 @@ async fn run_on(host: String, run: RunArgs) -> Result<i32, Error> {
         argv,
         cwd: String::new(),
         tty,
+        stdin: !detach || tty,
         cols,
         rows,
     };
     let stderr = &mut tokio::io::stderr();
-    let (mut stream, position, checkout) = match start {
+    let (stream, position, checkout) = match start {
         Start::Sync(snapshot) => {
             let delivery = snapshot.deliver_to(&host, &initiator).await?;
             exec.cwd.clone_from(&snapshot.repository.prefix);
@@ -441,10 +442,6 @@ async fn run_on(host: String, run: RunArgs) -> Result<i32, Error> {
         "attached"
     );
     if detach {
-        // Nothing will ever feed a background command's pipe; a terminal waits for whoever attaches.
-        if !tty {
-            stream.send(Frame::empty(FrameKind::In)).await?;
-        }
         println!("{}", position.run);
         return Ok(0);
     }

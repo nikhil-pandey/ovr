@@ -507,7 +507,7 @@ orders them.
  t0  ovr: snapshot: add -A, write-tree, commit-tree                    │
  t1  HELLO{checkout, seq, bases, snapshot} ────────────────────────────►┼─► agent: WELCOME{ok | rebase{have}}
  t1  PACK frames (speculative, vs bases) ─────────────────────────────►┼─► agent: index-pack as frames arrive
- t2  EXEC{argv, cwd, tty, cols, rows} ────────────────────────────────►┼─► agent: apply, SYNCED, start keeper, ATTACHED{run}
+ t2  EXEC{argv, cwd, tty, stdin, cols, rows} ─────────────────────────►┼─► agent: apply, SYNCED, start keeper, ATTACHED{run}
      ◄── OUT/ERR frames ... ◄── EXIT{code} ────────────────────────────┘
 ```
 
@@ -767,8 +767,10 @@ disconnect, not a stop.
   it. The same holds when the initiator sleeps or `ovr` itself is killed: `SIGHUP` and `SIGTERM` disconnect, they do
   not stop, and `ovr ps` finds the run later.
 - **Background.** `ovr -d` syncs and starts a run exactly as a foreground run does, prints its number, and exits.
-  It gets a pseudo-terminal when `ovr` is in a terminal, so attaching later is interactive; without one, its stdin
-  is empty. There is no detach key: start a run with `-d`, or close the terminal running it.
+  Without a terminal, `ovr -d` sets `stdin` to false in `EXEC`. The host starts the command with null stdin even
+  if `ATTACHED` never arrives, and the keeper ignores later `IN` frames. Foreground runs and all pseudo-terminal
+  runs set `stdin` to true so attached clients can send input. There is no detach key: start a run with `-d`, or
+  close the terminal running it.
 - **Attach and logs.** `ovr attach` resumes a run as if it had been started there: output from where the log
   begins, input, resize, Ctrl-C, and the exit code. Any number of clients may attach; all see the output, input is
   interleaved, and the most recent to attach or resize sets the terminal size. `ovr logs` prints the log and

@@ -757,6 +757,7 @@ mod tests {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             cwd: snapshot.repository.prefix.clone(),
             tty: false,
+            stdin: true,
             cols: 80,
             rows: 24,
         }
@@ -1097,6 +1098,7 @@ mod tests {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             cwd: prefix,
             tty: false,
+            stdin: true,
             cols: 80,
             rows: 24,
         };
