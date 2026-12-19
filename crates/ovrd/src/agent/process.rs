@@ -150,7 +150,7 @@ impl Process {
         if exec.tty {
             spawn_pty(argv, exec, cwd)
         } else {
-            spawn_pipes(&argv, cwd)
+            spawn_pipes(&argv, cwd, exec.stdin)
         }
     }
 
@@ -238,13 +238,13 @@ impl Drop for Process {
 
 /// The command leads a new process group on Unix and starts suspended inside a Job Object on Windows, so that every
 /// descendant can be reached.
-fn spawn_pipes(argv: &[OsString], cwd: &Path) -> io::Result<(Process, Output)> {
+fn spawn_pipes(argv: &[OsString], cwd: &Path, stdin: bool) -> io::Result<(Process, Output)> {
     let (program, rest) = argv.split_first().ok_or(io::ErrorKind::InvalidInput)?;
     let mut command = CommandWrap::with_new(program, |command| {
         command
             .args(rest)
             .current_dir(cwd)
-            .stdin(Stdio::piped())
+            .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     });
@@ -259,10 +259,11 @@ fn spawn_pipes(argv: &[OsString], cwd: &Path) -> io::Result<(Process, Output)> {
     let group = child.id();
 
     let (events_tx, events) = mpsc::channel(16);
-    let (input, input_rx) = mpsc::channel(1);
-    if let Some(stdin) = child.stdin().take() {
+    let input = child.stdin().take().map(|stdin| {
+        let (input, input_rx) = mpsc::channel(1);
         tokio::spawn(feed(stdin, input_rx, mpsc::unbounded_channel().1));
-    }
+        input
+    });
     let (done, exited) = watch::channel(false);
     let output = [
         child.stdout().take().map(|pipe| {
@@ -307,7 +308,7 @@ fn spawn_pipes(argv: &[OsString], cwd: &Path) -> io::Result<(Process, Output)> {
     });
 
     let process = Process {
-        input: Some(input),
+        input,
         control: Control::Pipe {
             signals,
             #[cfg(unix)]
@@ -732,6 +733,7 @@ mod tests {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             cwd: String::new(),
             tty: true,
+            stdin: true,
             cols: 80,
             rows: 24,
         };

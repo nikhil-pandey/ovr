@@ -168,6 +168,7 @@ mod tests {
                 argv: Vec::new(),
                 cwd: String::new(),
                 tty: false,
+                stdin: true,
                 cols: 80,
                 rows: 24,
             },

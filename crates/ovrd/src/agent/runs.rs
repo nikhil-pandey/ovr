@@ -380,6 +380,7 @@ mod tests {
                 argv: vec!["sleep".to_owned(), "30".to_owned()],
                 cwd: String::new(),
                 tty: false,
+                stdin: true,
                 cols: 80,
                 rows: 24,
             },

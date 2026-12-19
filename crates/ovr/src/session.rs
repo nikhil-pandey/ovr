@@ -128,6 +128,17 @@ impl<S: AsyncRead + AsyncWrite> Stream<S> {
     }
 }
 
+impl Error {
+    fn after_exec(self, host: &str) -> Self {
+        match self {
+            Self::Disconnected => Self::StartDisconnected {
+                host: host.to_owned(),
+            },
+            err => err,
+        }
+    }
+}
+
 /// Syncs `delivery`, starts `exec`, and returns once the run has started, writing the host's warnings to `stderr`.
 ///
 /// # Errors
@@ -140,6 +151,7 @@ impl<S: AsyncRead + AsyncWrite> Stream<S> {
 )]
 pub async fn start<S, E>(
     stream: S,
+    host: &str,
     delivery: &Delivery<'_>,
     exec: &Exec,
     stderr: &mut E,
@@ -151,9 +163,9 @@ where
     let mut stream = Stream::new(stream);
     let started = async {
         let mut phase = Instant::now();
-        let recovered = sync(&mut stream, delivery, exec).await?;
+        let recovered = sync(&mut stream, delivery, exec, host).await?;
         loop {
-            let frame = next(&mut stream.frames).await?;
+            let frame = next(&mut stream.frames).await.map_err(|err| err.after_exec(host))?;
             match frame.kind {
                 FrameKind::Synced => {
                     tracing::debug!(elapsed = ?phase.elapsed(), "received SYNCED");
@@ -189,6 +201,7 @@ where
 /// Returns an error when the command cannot be started or the connection drops.
 pub async fn enter<S, E>(
     stream: S,
+    host: &str,
     enter: &Enter,
     exec: &Exec,
     stderr: &mut E,
@@ -205,7 +218,9 @@ where
             .await?;
         stream.send(Frame::json(FrameKind::Exec, exec)?).await?;
         loop {
-            let frame = next(&mut stream.frames).await?;
+            let frame = next(&mut stream.frames)
+                .await
+                .map_err(|err| err.after_exec(host))?;
             match frame.kind {
                 FrameKind::Err => warn(stderr, &frame.payload).await?,
                 FrameKind::Attached => return Ok(Position::new(frame.parse()?)),
@@ -328,6 +343,7 @@ async fn sync<S: AsyncRead + AsyncWrite>(
     stream: &mut Stream<S>,
     delivery: &Delivery<'_>,
     exec: &Exec,
+    host: &str,
 ) -> Result<Option<Vec<String>>, Error> {
     stream
         .send(Frame::json(FrameKind::Hello, &delivery.hello())?)
@@ -337,7 +353,10 @@ async fn sync<S: AsyncRead + AsyncWrite>(
     send_heeding(stream, Frame::json(FrameKind::Exec, exec)?, &mut welcome).await?;
     let welcome = match welcome {
         Some(welcome) => welcome,
-        None => next(&mut stream.frames).await?.expect(FrameKind::Welcome)?,
+        None => next(&mut stream.frames)
+            .await
+            .map_err(|err| err.after_exec(host))?
+            .expect(FrameKind::Welcome)?,
     };
     let Welcome::Rebase { have } = &welcome else {
         return Ok(None);
@@ -655,7 +674,7 @@ mod tests {
         });
         let mut stderr = Vec::new();
         let exec = exec(snapshot, script);
-        let (stream, position) = start(client, &delivery, &exec, &mut stderr).await?;
+        let (stream, position) = start(client, "box", &delivery, &exec, &mut stderr).await?;
         let mut run = to_end(stream, position, stdin_rx, signals, stderr, agent).await?;
         run.sent = sent.load(Ordering::Relaxed);
         Ok(run)
@@ -738,6 +757,7 @@ mod tests {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             cwd: snapshot.repository.prefix.clone(),
             tty: false,
+            stdin: true,
             cols: 80,
             rows: 24,
         }
@@ -753,7 +773,8 @@ mod tests {
         let delivery = snapshot.deliver_to("box", "me").await?;
         let (client, agent) = agent(host_root);
         let exec = exec(&snapshot, script);
-        let (stream, position) = start(client, &delivery, &exec, &mut tokio::io::sink()).await?;
+        let (stream, position) =
+            start(client, "box", &delivery, &exec, &mut tokio::io::sink()).await?;
         Ok((stream, position, agent))
     }
 
@@ -930,6 +951,7 @@ mod tests {
         assert!(
             start(
                 client,
+                "box",
                 &failed,
                 &exec(&snapshot, "true"),
                 &mut tokio::io::sink()
@@ -1076,12 +1098,13 @@ mod tests {
             argv: vec!["sh".to_owned(), "-c".to_owned(), script.to_owned()],
             cwd: prefix,
             tty: false,
+            stdin: true,
             cols: 80,
             rows: 24,
         };
         let (client, agent) = agent(host_root);
         let mut stderr = Vec::new();
-        let (stream, position) = enter(client, &request, &exec, &mut stderr).await?;
+        let (stream, position) = enter(client, "box", &request, &exec, &mut stderr).await?;
         let (stdin, signals) = (mpsc::channel(1).1, mpsc::channel(1).1);
         to_end(stream, position, stdin, signals, stderr, agent).await
     }
@@ -1504,7 +1527,7 @@ mod tests {
         let exec = exec(&snapshot, "true");
         let started = tokio::time::timeout(
             Duration::from_secs(10),
-            start(client, &delivery, &exec, &mut tokio::io::sink()),
+            start(client, "box", &delivery, &exec, &mut tokio::io::sink()),
         )
         .await;
         host.abort();

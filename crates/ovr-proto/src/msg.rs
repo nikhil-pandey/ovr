@@ -46,6 +46,8 @@ pub struct Exec {
     pub cwd: String,
     /// Run under a pseudo-terminal; otherwise stdout and stderr are separate pipes.
     pub tty: bool,
+    /// Accept input from clients. False only for detached runs without a terminal.
+    pub stdin: bool,
     pub cols: u16,
     pub rows: u16,
 }
