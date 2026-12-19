@@ -174,6 +174,9 @@ impl Default for Codec {
             LengthDelimitedCodec::builder()
                 .little_endian()
                 .length_field_type::<u32>()
+                // Keep the header buffered so EOF before the body is a truncation error.
+                .num_skip(0)
+                .length_adjustment(4)
                 .max_frame_length(MAX_LEN + 1)
                 .new_codec(),
         )
@@ -188,6 +191,7 @@ impl Decoder for Codec {
         let Some(mut body) = self.0.decode(src)? else {
             return Ok(None);
         };
+        body.advance(4);
         if !body.has_remaining() {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "empty frame").into());
         }
@@ -299,12 +303,7 @@ mod tests {
     #[test]
     fn rejects_oversized_unknown_empty_and_truncated_frames() {
         let too_long = u32::try_from(MAX_LEN + 2).unwrap_or(u32::MAX).to_le_bytes();
-        for bytes in [
-            &too_long[..],
-            &[1, 0, 0, 0, 99],
-            &[0, 0, 0, 0],
-            &[5, 0, 0, 0, 18, b'x'],
-        ] {
+        for bytes in [&too_long[..], &[1, 0, 0, 0, 99], &[0, 0, 0, 0]] {
             assert!(
                 matches!(decode_all(bytes).last(), Some(Err(_))),
                 "{bytes:?} must not decode"
@@ -314,6 +313,20 @@ mod tests {
             decode_all(&[1, 0, 0, 0, 99]).last(),
             Some(Err(Error::UnknownFrame(99)))
         ));
+
+        let bytes = [5, 0, 0, 0, 18, b't', b'e', b's', b't'];
+        assert!(decode_all(&bytes[..0]).is_empty());
+        for len in 1..bytes.len() {
+            assert!(
+                matches!(decode_all(&bytes[..len]).as_slice(), [Err(_)]),
+                "expected a truncation error after {len} bytes"
+            );
+        }
+        assert!(matches!(
+            decode_all(&bytes).as_slice(),
+            [Ok(frame)] if *frame == Frame::new(FrameKind::Out, &b"test"[..])
+        ));
+
         let oversized = Frame::new(FrameKind::Out, vec![0; MAX_LEN + 1]);
         assert!(
             Codec::default()
