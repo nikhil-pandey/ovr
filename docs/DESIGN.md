@@ -744,6 +744,8 @@ runs, and relays their I/O; the commands themselves belong to [run keepers](#run
 A run is owned by its keeper on the host, never by a stream, a connection, or an agent. Losing any of those is a
 disconnect, not a stop.
 
+- **Starting a run.** If the connection drops after `EXEC` may have reached the host but before `ovr` receives
+  `ATTACHED`, the command may already have started. `ovr` suggests checking `ovr ps HOST` before running it again.
 - **Keeper.** Each command is started through a keeper: `ovrd` itself in an internal mode, detached from the agent
   (its own session on Unix, outside the agent's Job Object on Windows where that job allows it), so killing the
   agent or its SSH session leaves it running. The keeper holds the command's process group or Job Object, its

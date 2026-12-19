@@ -297,6 +297,13 @@ pub enum Error {
     #[diagnostic(code(ovr::disconnected))]
     Disconnected,
 
+    #[error("connection to the host was lost")]
+    #[diagnostic(
+        code(ovr::disconnected),
+        help("the command may have started; check `ovr ps {host}` before running it again")
+    )]
+    StartDisconnected { host: String },
+
     #[error("the connection to the host was lost")]
     #[diagnostic(
         code(ovr::disconnected),
@@ -409,7 +416,8 @@ async fn run_on(host: String, run: RunArgs) -> Result<i32, Error> {
         Start::Sync(snapshot) => {
             let delivery = snapshot.deliver_to(&host, &initiator).await?;
             exec.cwd.clone_from(&snapshot.repository.prefix);
-            let (stream, position) = session::start(stream, &delivery, &exec, stderr).await?;
+            let (stream, position) =
+                session::start(stream, &host, &delivery, &exec, stderr).await?;
             (stream, position, Some(delivery.checkout))
         }
         Start::Enter(repository) => {
@@ -421,7 +429,7 @@ async fn run_on(host: String, run: RunArgs) -> Result<i32, Error> {
                 initiator,
                 checkout: checkout.clone(),
             };
-            let (stream, position) = session::enter(stream, &enter, &exec, stderr).await?;
+            let (stream, position) = session::enter(stream, &host, &enter, &exec, stderr).await?;
             (stream, position, checkout)
         }
     };
