@@ -136,10 +136,13 @@ impl Unverified<'_> {
                     .to_owned(),
             );
         }
-        if registered.exp + LEEWAY_SECS < now {
+        if registered.exp.saturating_add(LEEWAY_SECS) < now {
             return Err("the token has expired".to_owned());
         }
-        if registered.nbf.is_some_and(|nbf| nbf > now + LEEWAY_SECS) {
+        if registered
+            .nbf
+            .is_some_and(|nbf| nbf > now.saturating_add(LEEWAY_SECS))
+        {
             return Err("the token is not valid yet; check this machine's clock".to_owned());
         }
         serde_json::from_slice(&self.payload)
